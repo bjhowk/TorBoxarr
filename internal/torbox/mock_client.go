@@ -12,6 +12,9 @@ type MockClient struct {
 	GetTaskStatusFn     func(ctx context.Context, sourceType, remoteID string) (*TaskStatus, error)
 	FindActiveTaskFn    func(ctx context.Context, sourceType, remoteID, queueAuthID, remoteHash string) (*TaskStatus, error)
 	GetDownloadLinksFn  func(ctx context.Context, sourceType, remoteID string) ([]DownloadAsset, error)
+	// GetDownloadLinksFilteredFn overrides GetDownloadLinksFiltered. When nil, the
+	// mock falls back to GetDownloadLinksFn and derives the file list from it.
+	GetDownloadLinksFilteredFn func(ctx context.Context, sourceType, remoteID string, skip func(RemoteFile) bool) ([]DownloadAsset, []RemoteFile, error)
 }
 
 func (m *MockClient) CreateTorrentTask(ctx context.Context, req CreateTorrentTaskRequest) (*CreateTaskResponse, error) {
@@ -54,4 +57,29 @@ func (m *MockClient) GetDownloadLinks(ctx context.Context, sourceType, remoteID 
 		return m.GetDownloadLinksFn(ctx, sourceType, remoteID)
 	}
 	return nil, nil
+}
+
+func (m *MockClient) GetDownloadLinksFiltered(ctx context.Context, sourceType, remoteID string, skip func(RemoteFile) bool) ([]DownloadAsset, []RemoteFile, error) {
+	if m.GetDownloadLinksFilteredFn != nil {
+		return m.GetDownloadLinksFilteredFn(ctx, sourceType, remoteID, skip)
+	}
+	assets, err := m.GetDownloadLinks(ctx, sourceType, remoteID)
+	if err != nil {
+		return nil, nil, err
+	}
+	files := make([]RemoteFile, 0, len(assets))
+	kept := make([]DownloadAsset, 0, len(assets))
+	for _, a := range assets {
+		if a.FileID == "" {
+			kept = append(kept, a)
+			continue
+		}
+		f := RemoteFile{FileID: a.FileID, Name: a.RelativePath, RelativePath: a.RelativePath, Size: a.Size}
+		files = append(files, f)
+		if skip != nil && skip(f) {
+			continue
+		}
+		kept = append(kept, a)
+	}
+	return kept, files, nil
 }

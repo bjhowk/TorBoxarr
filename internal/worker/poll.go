@@ -225,6 +225,13 @@ func (o *Orchestrator) applyActiveStatus(ctx context.Context, job *store.Job, st
 		"bytes_total", status.BytesTotal,
 		"files", len(status.Files),
 	)
+	if len(status.Files) > 0 {
+		if skip, err := o.fileSkipper(ctx, job.ID); err == nil {
+			if err := o.recordJobFiles(ctx, job.ID, status.Files, skip); err != nil {
+				o.log.Warn("failed to record job files", "job_id", job.ID, "public_id", job.PublicID, "error", err)
+			}
+		}
+	}
 
 	switch {
 	case status.DownloadReady:

@@ -10,46 +10,59 @@ import (
 )
 
 func (c *HTTPClient) GetDownloadLinks(ctx context.Context, sourceType string, remoteID string) ([]DownloadAsset, error) {
+	assets, _, err := c.GetDownloadLinksFiltered(ctx, sourceType, remoteID, nil)
+	return assets, err
+}
+
+// GetDownloadLinksFiltered resolves download links like GetDownloadLinks, but asks
+// TorBox for no link for files where skip returns true. It also returns the full
+// remote file list (including skipped files). For tasks without a file list the
+// zip fallback is used and the file list is empty.
+func (c *HTTPClient) GetDownloadLinksFiltered(ctx context.Context, sourceType string, remoteID string, skip func(RemoteFile) bool) ([]DownloadAsset, []RemoteFile, error) {
 	c.debug("resolving torbox download links", "source_type", sourceType, "remote_id", remoteID)
 	if err := RequireRemoteID(remoteID); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := c.wait(ctx, c.pollLimiter); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	items, err := c.getRemoteItems(ctx, sourceType, remoteID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(items) == 0 {
-		return nil, fmt.Errorf("empty item response")
+		return nil, nil, fmt.Errorf("empty item response")
 	}
 	item := items[0]
 	files := extractRemoteFiles(item)
 	if len(files) == 0 {
 		if err := c.wait(ctx, c.dlLimiter); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		link, err := c.requestDownloadLink(ctx, sourceType, remoteID, "", true)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		assets := []DownloadAsset{{
 			URL:          link,
 			RelativePath: "payload.zip",
 		}}
 		c.debug("resolved fallback zip download link", "source_type", sourceType, "remote_id", remoteID, "asset_count", len(assets))
-		return assets, nil
+		return assets, nil, nil
 	}
 
 	assets := make([]DownloadAsset, 0, len(files))
 	for _, file := range files {
+		if skip != nil && skip(file) {
+			c.debug("skipping excluded remote file", "source_type", sourceType, "remote_id", remoteID, "file_id", file.FileID, "path", file.RelativePath)
+			continue
+		}
 		if err := c.wait(ctx, c.dlLimiter); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		link, err := c.requestDownloadLink(ctx, sourceType, remoteID, file.FileID, false)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		relativePath := file.RelativePath
 		if relativePath == "" {
@@ -67,7 +80,7 @@ func (c *HTTPClient) GetDownloadLinks(ctx context.Context, sourceType string, re
 		})
 	}
 	c.debug("resolved torbox download links", "source_type", sourceType, "remote_id", remoteID, "asset_count", len(assets))
-	return assets, nil
+	return assets, files, nil
 }
 
 func (c *HTTPClient) requestDownloadLink(ctx context.Context, sourceType string, remoteID string, fileID string, zipLink bool) (string, error) {

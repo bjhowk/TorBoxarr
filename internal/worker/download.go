@@ -62,7 +62,19 @@ func (o *Orchestrator) processDownloadJob(ctx context.Context, job *store.Job) e
 		return err
 	}
 	if len(parts) == 0 {
-		assets, err := o.torbox.GetDownloadLinks(ctx, string(job.SourceType), deref(job.RemoteID))
+		skip, err := o.fileSkipper(ctx, job.ID)
+		if err != nil {
+			return err
+		}
+		assets, remoteFiles, err := o.torbox.GetDownloadLinksFiltered(ctx, string(job.SourceType), deref(job.RemoteID), skip)
+		if err == nil && len(remoteFiles) > 0 {
+			if recErr := o.recordJobFiles(ctx, job.ID, remoteFiles, skip); recErr != nil {
+				o.log.Warn("failed to record job files", "job_id", job.ID, "public_id", job.PublicID, "error", recErr)
+			}
+			if skipped := len(remoteFiles) - len(assets); skipped > 0 {
+				o.log.Info("excluded files will not be downloaded", "job_id", job.ID, "public_id", job.PublicID, "skipped", skipped, "kept", len(assets))
+			}
+		}
 		if err != nil {
 			nextRun := time.Now().UTC().Add(o.cfg.Workers.DownloadInterval)
 			job.NextRunAt = &nextRun
@@ -72,6 +84,13 @@ func (o *Orchestrator) processDownloadJob(ctx context.Context, job *store.Job) e
 			o.log.Warn("failed to fetch download links", "job_id", job.ID, "public_id", job.PublicID, "error", msg)
 			_ = o.store.UpdateJobState(ctx, job, store.StateLocalDownloading, msg)
 			return nil
+		}
+		if len(assets) == 0 && len(remoteFiles) > 0 {
+			msg := fmt.Sprintf("all %d files are excluded (blocklist or skipped priority)", len(remoteFiles))
+			job.ErrorMessage = &msg
+			job.UpdatedAt = time.Now().UTC()
+			o.log.Warn("no files left after exclusion", "job_id", job.ID, "public_id", job.PublicID, "files", len(remoteFiles))
+			return o.store.UpdateJobState(ctx, job, store.StateFailed, msg)
 		}
 		if len(assets) == 0 {
 			msg := "remote task returned no downloadable assets"
@@ -129,9 +148,25 @@ func (o *Orchestrator) processDownloadJob(ctx context.Context, job *store.Job) e
 		}
 	}
 
+	parts, err = o.dropSkippedParts(ctx, job, parts)
+	if err != nil {
+		return err
+	}
+	if len(parts) == 0 {
+		msg := "all files are excluded (blocklist or skipped priority)"
+		job.ErrorMessage = &msg
+		job.UpdatedAt = time.Now().UTC()
+		o.log.Warn("no transfer parts left after exclusion", "job_id", job.ID, "public_id", job.PublicID)
+		return o.store.UpdateJobState(ctx, job, store.StateFailed, msg)
+	}
+
 	visibleLocalDownload := job.State == store.StateLocalDownloading && job.BytesTotal > 0
 
 	for _, part := range parts {
+		if skipped, err := o.partSkipped(ctx, job.ID, part); err == nil && skipped {
+			o.removeSkippedPart(ctx, job, part)
+			continue
+		}
 		if part.Completed {
 			o.log.Debug("skipping completed transfer part", "job_id", job.ID, "part_key", part.PartKey, "path", part.TempPath)
 			continue
@@ -298,6 +333,13 @@ func (o *Orchestrator) processDownloadJob(ctx context.Context, job *store.Job) e
 	parts, err = o.store.ListTransferParts(ctx, job.ID)
 	if err != nil {
 		return err
+	}
+	if len(parts) == 0 {
+		msg := "all files are excluded (blocklist or skipped priority)"
+		job.ErrorMessage = &msg
+		job.UpdatedAt = time.Now().UTC()
+		o.log.Warn("no transfer parts left after exclusion", "job_id", job.ID, "public_id", job.PublicID)
+		return o.store.UpdateJobState(ctx, job, store.StateFailed, msg)
 	}
 	o.syncJobBytesFromParts(job, parts)
 	job.ErrorMessage = nil

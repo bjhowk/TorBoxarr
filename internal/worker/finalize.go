@@ -32,6 +32,10 @@ func (o *Orchestrator) processFinalizeJob(ctx context.Context, job *store.Job) e
 	if err != nil {
 		return err
 	}
+	parts, err = o.dropSkippedParts(ctx, job, parts)
+	if err != nil {
+		return err
+	}
 	if len(parts) == 0 {
 		msg := "no transfer parts available for verification"
 		job.ErrorMessage = &msg

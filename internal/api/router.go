@@ -69,6 +69,12 @@ func (s *Server) Router() http.Handler {
 	mux.Handle("/api/v2/torrents/categories", getOnly(s.qbitProtected(http.HandlerFunc(s.handleQBitCategories))))
 	mux.Handle("/api/v2/torrents/createCategory", postOnly(s.qbitProtected(http.HandlerFunc(s.handleQBitCreateCategory))))
 	mux.Handle("/api/v2/transfer/info", getOnly(s.qbitProtected(http.HandlerFunc(s.handleQBitTransferInfo))))
+	mux.Handle("/api/v2/transfer/speedLimitsMode", getOnly(s.qbitProtected(http.HandlerFunc(s.handleQBitSpeedLimitsMode))))
+	mux.Handle("/api/v2/app/setPreferences", postOnly(s.qbitProtected(http.HandlerFunc(s.handleQBitSetPreferences))))
+	mux.Handle("/api/v2/torrents/properties", getOnly(s.qbitProtected(http.HandlerFunc(s.handleQBitProperties))))
+	mux.Handle("/api/v2/torrents/trackers", getOnly(s.qbitProtected(http.HandlerFunc(s.handleQBitTrackers))))
+	mux.Handle("/api/v2/torrents/files", getOnly(s.qbitProtected(http.HandlerFunc(s.handleQBitFiles))))
+	mux.Handle("/api/v2/torrents/filePrio", postOnly(s.qbitProtected(http.HandlerFunc(s.handleQBitFilePrio))))
 
 	mux.HandleFunc("/api", s.handleSABAPI)
 	mux.HandleFunc("/sabnzbd/api", s.handleSABAPI)
@@ -191,7 +197,7 @@ func (s *Server) enqueueSubmission(ctx context.Context, req SubmissionRequest) (
 }
 
 func (s *Server) markRemovePending(ctx context.Context, publicID string) error {
-	job, err := s.store.GetJobByPublicID(ctx, publicID)
+	job, err := s.store.GetJobByPublicID(ctx, normalizeHash(publicID))
 	if err != nil {
 		return err
 	}
@@ -374,11 +380,11 @@ func filterJobsByPublicIDs(jobs []*store.Job, hashes []string) []*store.Job {
 	}
 	set := map[string]struct{}{}
 	for _, hash := range hashes {
-		set[hash] = struct{}{}
+		set[strings.ToLower(hash)] = struct{}{}
 	}
 	filtered := make([]*store.Job, 0, len(jobs))
 	for _, job := range jobs {
-		if _, ok := set[job.PublicID]; ok {
+		if _, ok := set[strings.ToLower(job.PublicID)]; ok {
 			filtered = append(filtered, job)
 		}
 	}

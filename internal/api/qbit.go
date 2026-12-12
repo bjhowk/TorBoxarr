@@ -54,10 +54,13 @@ func (s *Server) handleQBitWebAPIVersion(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleQBitPreferences(w http.ResponseWriter, r *http.Request) {
+	excluded := s.excludedFileNames(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
-		"save_path":            s.cfg.Data.Completed,
-		"temp_path_enabled":    false,
-		"start_paused_enabled": false,
+		"save_path":                   s.cfg.Data.Completed,
+		"temp_path_enabled":           false,
+		"start_paused_enabled":        false,
+		"excluded_file_names_enabled": excluded != "",
+		"excluded_file_names":         excluded,
 	})
 }
 
