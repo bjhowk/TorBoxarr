@@ -19,7 +19,7 @@ func (o *Orchestrator) runRemover(ctx context.Context) error {
 	}
 	for _, job := range jobs {
 		if err := o.processRemoveJob(ctx, job); err != nil {
-			o.log.Error("remove job failed", "job_id", job.ID, "error", err)
+			o.logJobError("remove", job.ID, err)
 		}
 		o.releaseJobClaim(ctx, "remover", job.ID)
 	}

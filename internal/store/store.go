@@ -179,7 +179,12 @@ func (s *Store) UpdateJob(ctx context.Context, job *Job) error {
 		return fmt.Errorf("marshal metadata: %w", err)
 	}
 
-	_, err = s.execWrite(ctx, `
+	// A worker may hold a copy of the job that was loaded before the Arr client
+	// asked to delete it. That stale copy must not overwrite the removal request
+	// (state remove_pending, delete_requested = 1), otherwise the job silently
+	// resumes and the deletion is lost. Only a copy that itself carries the
+	// removal flag (the API marking it, the remover finishing it) may write.
+	res, err := s.execWrite(ctx, `
         UPDATE jobs
         SET source_type = ?,
             client_kind = ?,
@@ -208,6 +213,7 @@ func (s *Store) UpdateJob(ctx context.Context, job *Job) error {
             claimed_at = NULL,
             updated_at = ?
         WHERE id = ?
+          AND (delete_requested = 0 OR ? = 1)
     `,
 		string(job.SourceType),
 		string(job.ClientKind),
@@ -234,11 +240,39 @@ func (s *Store) UpdateJob(ctx context.Context, job *Job) error {
 		boolToInt(job.DeleteRequested),
 		formatTime(job.UpdatedAt),
 		job.ID,
+		boolToInt(job.DeleteRequested),
 	)
 	if err != nil {
 		return fmt.Errorf("update job: %w", err)
 	}
+	if affected, err := res.RowsAffected(); err == nil && affected == 0 && !job.DeleteRequested {
+		requested, err := s.IsDeleteRequested(ctx, job.ID)
+		if err != nil {
+			return err
+		}
+		if requested {
+			return ErrRemovalRequested
+		}
+	}
 	return nil
+}
+
+// ErrRemovalRequested is returned when a write is skipped because the job was
+// marked for removal after the caller loaded it. Workers treat it as "stop".
+var ErrRemovalRequested = errors.New("job removal requested")
+
+// IsDeleteRequested reports whether the job has been marked for removal.
+// A missing job counts as not requested.
+func (s *Store) IsDeleteRequested(ctx context.Context, id string) (bool, error) {
+	var requested int
+	err := s.db.QueryRowContext(ctx, `SELECT delete_requested FROM jobs WHERE id = ?`, id).Scan(&requested)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read delete_requested: %w", err)
+	}
+	return requested == 1, nil
 }
 
 func (s *Store) UpdateJobState(ctx context.Context, job *Job, next JobState, message string) error {

@@ -21,7 +21,7 @@ func (o *Orchestrator) runSubmitter(ctx context.Context) error {
 	}
 	for _, job := range jobs {
 		if err := o.processSubmitJob(ctx, job); err != nil {
-			o.log.Error("submit job failed", "job_id", job.ID, "error", err)
+			o.logJobError("submit", job.ID, err)
 		}
 		o.releaseJobClaim(ctx, "submitter", job.ID)
 	}

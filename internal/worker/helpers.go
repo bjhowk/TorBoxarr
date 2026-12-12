@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"math/rand/v2"
@@ -121,6 +122,17 @@ func ensurePathWithinRoot(root, target string) error {
 		return fmt.Errorf("path %q escapes root %q", targetAbs, rootAbs)
 	}
 	return nil
+}
+
+// logJobError logs a worker error. A job the Arr client deleted while the
+// worker held it is not an error: the worker just stops and the remover
+// cleans up.
+func (o *Orchestrator) logJobError(worker, jobID string, err error) {
+	if errors.Is(err, store.ErrRemovalRequested) {
+		o.log.Info(worker+" stopped, job removal requested", "job_id", jobID)
+		return
+	}
+	o.log.Error(worker+" job failed", "job_id", jobID, "error", err)
 }
 
 func (o *Orchestrator) releaseJobClaim(ctx context.Context, workerName, jobID string) {

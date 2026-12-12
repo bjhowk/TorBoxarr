@@ -40,7 +40,7 @@ func (o *Orchestrator) runDownloader(ctx context.Context) error {
 	}
 	for _, job := range jobs {
 		if err := o.processDownloadJob(ctx, job); err != nil {
-			o.log.Error("download job failed", "job_id", job.ID, "error", err)
+			o.logJobError("download", job.ID, err)
 		}
 		o.releaseJobClaim(ctx, "downloader", job.ID)
 	}
@@ -222,10 +222,18 @@ func (o *Orchestrator) processDownloadJob(ctx context.Context, job *store.Job) e
 			}
 			if shouldCheckpointProgress(lastProgressPersist, now, done, total) {
 				lastProgressPersist = now
+				// Stop a running transfer as soon as the Arr client deleted the job.
+				if requested, err := o.store.IsDeleteRequested(ctx, job.ID); err == nil && requested {
+					return store.ErrRemovalRequested
+				}
 				return o.store.UpsertTransferPart(ctx, part)
 			}
 			return nil
 		})
+		if errors.Is(downloadErr, store.ErrRemovalRequested) {
+			o.log.Info("transfer stopped, job removal requested", "job_id", job.ID, "public_id", job.PublicID, "part_key", part.PartKey)
+			return store.ErrRemovalRequested
+		}
 		if downloadErr != nil {
 			var statusErr *files.HTTPStatusError
 			statusCode := 0
